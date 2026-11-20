@@ -339,16 +339,18 @@ Later in the header (after materials and functions — see §4–5), a `DRIVERS 
 
 ```
 DRIVERS <n>
-<name>                                    <- init driver (always present, not counted in <n>)
+<control-set-name>                        <- init driver (always present, not counted in <n>)
 <type> <?> <t_start> <t_end> <t_incr> <mult> <?>
-<solver-settings-name>
-<name>                                    <- driver 1 of <n>
+<line-3-name>
+<control-set-name>                        <- driver 1 of <n>
 <type> <?> <t_start> <t_end> <t_incr> <mult> <?>
-<solver-settings-name>
+<line-3-name>
 ...                                        <- <n> driver records total, 3 lines each
 ```
 
-`<name>` (line 1 of each record) is a free-form label — it does **not** need to match anything defined elsewhere (in a real example it was literally `N-R`, coincidentally the same string as one of `CONTROL`'s named settings sets, but functioning as an independent label, not a reference). `<solver-settings-name>` (line 3) **does** need to match a name defined in the `CONTROL` block (e.g. `Default`) — using an unrecognized name here is what produces a "DRIVER ... not listed under CONTROL" failure.
+**Line 1 of each record names the `CONTROL` set (§3.4) the driver uses** — its nonlinear algorithm, tolerances and iteration limits. Confirmed against the compiled `.dat` (each driver block there, e.g. `INI_STATE`, `TIME_DPNT`, `DYNAMICS_T`, carries the tolerances of the set named on line 1) and by editing a set's tolerances and observing the solver iterations change accordingly. Example from a real model: with `CONTROL` sets `Default` (`0.01 0.001 …`), `NR` (`0.01 0.0001 …`) and `NR init` (`0.0001 0.001 …`), drivers whose line 1 reads `NR init` compile with tolerances `1e-4 / 1e-3` and the one reading `NR` with `1e-2 / 1e-4` — even though all three drivers have `Default` on line 3. A line-1 name that matches no `CONTROL` set is **not** an error in a headless (`/S`) run: the driver silently falls back to the `Default` set (observed: dynamic tolerances became `1e-2 / 1e-3`).
+
+**Line 3's meaning is not confirmed.** It is *not* the `CONTROL` set (above), and it is *not* the `DYN_CONTROL` set either: pointing a dynamic driver's line 3 at a second, distinct `DYN_CONTROL` set (different HHT parameters) left the compiled `DYNAMICS_T` block with the `Default` set's values. That run (line 3 naming a set that exists only in `DYN_CONTROL`, not in `CONTROL`) also completed without error, so the earlier claim that a line-3 name missing from `CONTROL` causes a "DRIVER ... not listed under CONTROL" failure does not hold for headless runs. It is `Default` in every example seen so far; leave it as `Default` when hand-editing.
 
 The numeric line (line 2) is `<type> <?> <t_start> <t_end> <t_incr> <mult> <?>`, with `<type>` a **0-indexed** `DriversType` code (`INITIAL_STATE=1, STABILITY=2, TIME_DEPENDENT=3, ARC_LENGTH=4, DYNAMICS=5, PUSHOVER=6, EIGENMODES=7`, so 0-indexed **DYNAMICS = 4**) — the `init` driver's own `<type>` is `0` (0-indexed `INITIAL_STATE`).
 
@@ -1609,7 +1611,7 @@ The following markers cover boundary conditions for seepage/thermal/humidity ana
 |---|---|---|
 | `.iwb` | number of water bound. cond. | `.gwb` |
 | `.iph` | number of pressure Heads loads | — |
-| `.iwh` | number of Surface load defined by Pressure head | — |
+| `.iwh` | number of Surface load defined by Pressure head | — (a load, see §9.3) |
 | `.iab` | number of Heat BC | `.gab` |
 | `.imb` | number of Humidity BC | `.gmb` |
 | `.iwf` | number of water flux | `.gwf` |
@@ -1630,8 +1632,6 @@ No name
 
 If a hand-edit needs to add one of these, the safest approach is to build a minimal seepage/thermal model in the ZSoil GUI and inspect the resulting block directly, rather than relying on this reference.
 
-> **Note on `.isg` and `.isl`**: these two markers sit near `.iph`/`.iwh` in the marker sequence. `.isl`'s header label is "number of surface loads" — i.e. it is a **load**, not a boundary condition, and is documented in [§9 Loads](#9-loads) instead. `.isg` has no directly-matching header label; it most likely corresponds to "number of Surface load defined by Pressure head" and is also treated as load-related — see §9.
-
 ---
 
 ## 9. Loads
@@ -1641,9 +1641,35 @@ If a hand-edit needs to add one of these, the safest approach is to build a mini
 Count-terminated (from the header "number of nodal forces"). Node id, 6 load components, LF, then a name line:
 
 ```
-<idx> <nodeId> ? ? <Fx> <Fy> <Fz> <Mx> <My> <Mz> <LF>
+<idx> <nodeId> <elemId> <objType> <Fx> <Fy> <Fz> <Mx> <My> <Mz> <LF> <PDelta> [<localNodeIdx>]
 <name>
 ```
+
+`<objType>` is the shared nodal-object type code (see table below): `4` for a plain nodal load, `14` for a point load attached to an element — in that case `<elemId>` is the host element and one extra trailing field, `<localNodeIdx>`, gives the node's position within that element. For a plain nodal load `<elemId>`=`0` and there is no trailing field. `<PDelta>` is the same flag as on surface loads (§9.3).
+
+Example (a nodal force `(-1,-2,-3)` on node 4, driven by `LOAD_FUN` 1):
+```
+.inl
+1 4 0 4 -1.000000000000e+00 -2.000000000000e+00 -3.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 1 0
+nodal load
+```
+
+**Nodal-object type codes** (`<objType>`), shared by every per-node record that carries this field (`.inl` here, `.idv` §11.4, the nodal field-BC lists §8.4):
+
+| Code | Object | Code | Object (element-attached "point" variant) |
+|---|---|---|---|
+| 0 | solid BC | 10 | solid BC |
+| 1 | water BC | 11 | water BC |
+| 2 | heat BC | 12 | heat BC |
+| 3 | humidity BC | 13 | humidity BC |
+| 4 | nodal load | 14 | point load |
+| 5 | kinematic constraint | 15 | kinematic constraint |
+| 6 | nodal mass | 16 | point mass |
+| 7 | pushover | 17 | pushover |
+| 8 | initial velocity/acceleration | 18 | initial velocity/acceleration |
+| 9 | nodal link | 19 | point link |
+
+Further codes: `20` node reference node, `21` nodal heat flux (obsolete since 25.04), `22` nodal humidity flux, `23` nodal fluid flux, `24` nodal heat flux (heat exchanger).
 
 ### 9.2 Beam loads (`.ibf`)
 
@@ -1665,19 +1691,29 @@ This block is typically all-zero (every beam declares 0 loads), e.g.:
 ```
 This strongly suggests `.ibf` is a legacy mechanism, superseded in current-version files by loads-on-elements (`.ple`, §9.4) even for beam-targeted loads. Treat `.ple` as the primary mechanism for beam loads in new files.
 
-### 9.3 Surface loads (`.gsl`)
+### 9.3 Surface loads (`.gsl`, `.isl`, `.iwh`)
 
-Blank-line-terminated (no separate count field consumed here; the block simply ends at the first blank line). Two record types:
+Blank-line-terminated (no separate count field consumed here; the block simply ends at the first blank line). Every record shares one header line:
 
-**`UNI_LOAD`** — uniform pressure/traction load over a set of element faces:
 ```
-<idx> UNI_LOAD <?> <LF> <?> <nFaces> <?>
+<idx> <TYPE> <nRefNodes> <LF> <PDelta> <nFaces> <projected>
+```
+
+- `<nRefNodes>`: number of reference nodes the load's spatial distribution is defined from (`0` for `UNI_LOAD`). When non-zero, a line listing those node ids follows the header; a **negative** id refers to a geometry point rather than a mesh node.
+- `<PDelta>`: `0`/`1` — the GUI's "Variable load for P_delta" checkbox. "P-delta" is ZSoil's name for the arc-length driver (§3.5 `DRIVERS`, `ARC_LENGTH`). `1` marks the load as part of the *variable* load that the arc-length solver scales by its load multiplier; `0` keeps it constant (governed only by `<LF>`). Under other driver types a `1`-flagged load is **not applied at all** (zero reaction in a time-dependent run). Available only in Custom version of ZSoil.
+- `<nFaces>`: number of `<eleId> <faceId>` lines closing the record.
+- `<projected>`: `0`/`1` — `1` = each traction component is defined per unit of face area **projected onto the plane perpendicular to that component's axis**: the resulting force is `F_i = q_i · A · |n_i|` (`A` = true face area, `n` = unit face normal), instead of `F_i = q_i · A`. E.g. on a face tilted 20° about x (`n = (0, 0.940, 0.342)`), a projected `(-1,-2,-3)` yields forces `(0, -1.879, -1.026)` per unit true area — the x component vanishes entirely. Only available for loads in global coordinates (`UNI_LOAD`, `VAR_LOAD`, beam loads); the `.gsl`/`.isl` values themselves are unscaled, the projection is applied by the solver.
+
+The local `faceId` numbering for `B8` volumic targets follows §7.1's B8 face-numbering convention; for a 2D `Q4` element, `faceId` `k` = the edge from the element's `node_k` to `node_{k+1}`, 1-indexed and wrapping — see §7.1.
+
+**`UNI_LOAD`** — uniform traction over a set of element faces, given as a global vector:
+```
+<idx> UNI_LOAD 0 <LF> <PDelta> <nFaces> <projected>
 <name>
-<Vx> <Vy> <Vz>                  <- load vector/magnitude data
+<Vx> <Vy> <Vz>
 <eleId1> <faceId1>
-...                              <- nFaces lines of (element id, local face id)
+...                              <- nFaces lines
 ```
-(the local `faceId` numbering for `B8` volumic targets follows §7.1's B8 face-numbering convention; for a 2D `Q4` element, `faceId` `k` = the edge from the element's `node_k` to `node_{k+1}`, 1-indexed and wrapping — see §7.1.)
 
 Example (4 separate uniform loads on individual element faces):
 ```
@@ -1691,9 +1727,136 @@ No name
 -1.000000000000e+00 -1.000000000000e+00 0.000000000000e+00
 1 4
 ```
-(each `UNI_LOAD` here has exactly 1 face; `1 1` = element 1, local face 1, etc.)
+(each `UNI_LOAD` here has exactly 1 face; `1 1` = element 1, local face 1, etc.) A projected variant differs only in the last header field: `5 UNI_LOAD 0 1 0 4 1`.
 
-**`GRAD_LOAD`** — a gradient (linearly-varying) load, referencing a reference node and direction; no populated example is available, so its record fields beyond "reference node, direction, data" are unconfirmed.
+**`GRAD_LOAD`** — a traction component that varies linearly in space, acting along one global axis:
+```
+<idx> GRAD_LOAD 1 <LF> <PDelta> <nFaces> <projected>
+<refNode>
+<name>
+<dir> <g0> <g1> <g2> <g3>
+<eleId1> <faceId1>
+...
+```
+At each face node, `value = g0 + g1·dx + g2·dy + g3·dz`, where `(dx,dy,dz)` is the node's position relative to `<refNode>`; the value is applied as the `<dir>` component of the traction (`0`=x, `1`=y, `2`=z), not along the face normal.
+
+Example (x-component, `-1` at node 104, gradients `1,2,3` in x/y/z):
+```
+2 GRAD_LOAD 1 1 0 4 0
+104 
+surface load variable x
+0 -1.000000000000e+00 1.000000000000e+00 2.000000000000e+00 3.000000000000e+00 
+41 5
+42 5
+51 5
+52 5
+```
+
+**`HPRES_LOAD`** — a pressure (acting along the face normal) that varies linearly in space, e.g. a hydrostatic pressure:
+```
+<idx> HPRES_LOAD 1 <LF> <PDelta> <nFaces> <projected>
+<refNode>
+<name>
+<g0> <g1> <g2> <g3>
+<eleId1> <faceId1>
+...
+```
+Same linear formula as `GRAD_LOAD` (`value = g0 + g1·dx + g2·dy + g3·dz` relative to `<refNode>`), but applied as a pressure along the face normal at each node instead of along a fixed axis — so there is no `<dir>` field.
+
+Example:
+```
+11 HPRES_LOAD 1 1 0 6 0
+176 
+surface load pressure HP
+-1.000000000000e+00 1.000000000000e+00 2.000000000000e+00 3.000000000000e+00 
+77 5
+78 5
+87 5
+88 5
+97 5
+98 5
+```
+
+**`PRES_LOAD`** — a pressure along the face normal, interpolated from values given at 3 or 4 reference nodes:
+```
+<idx> PRES_LOAD <nRefNodes> <LF> <PDelta> <nFaces> <projected>
+<refNode1> ... <refNodeN>
+<name>
+<p1> ... <pN>                    <- one pressure value per reference node
+<eleId1> <faceId1>
+...
+```
+
+Examples (3-point and 4-point):
+```
+9 PRES_LOAD 3 1 0 6 0
+170 172 235 
+surface load pressure 3P
+-1.000000000000e+00 -2.000000000000e+00 -3.000000000000e+00 
+71 5
+...
+10 PRES_LOAD 4 1 0 6 0
+173 175 238 236 
+surface load pressure 4P
+-1.000000000000e+00 -2.000000000000e+00 -3.000000000000e+00 -4.000000000000e+00 
+74 5
+...
+```
+
+**How `PRES_LOAD` becomes `.isl` coefficients.** `.gsl` stores only the reference nodes and their values; the `.isl` coefficients are derived in three steps:
+
+1. **Scalar pressure field** interpolating the reference values exactly, as a polynomial in two global coordinates `a, b` spanning the plane of the reference points: 3 points → linear `p = k0 + ka·a + kb·b`; 4 points → bilinear `p = k0 + ka·a + kb·b + kab·a·b` *(checked only for a rectangular 4-point layout)*.
+2. **Nodal tractions**: at each node of each loaded face, `t = p(node) · n`, with `n` the unit outward face normal — a negative pressure value pushes into the face.
+3. **Per-face refit** (what `.isl` stores): for each loaded face, each global component `t_x, t_y, t_z` is fitted again through that face's own nodal values, with the same kind of polynomial (4-node face → `{1, a, b, a·b}`, 3-node → `{1, a, b}`), and written into the 7-slot form `c0 + c1·x + c2·y + c3·z + c4·xy + c5·xz + c6·yz` with the unused terms `0`.
+
+Which coordinate pair `a, b` is used is not unique: on a face tilted about x, some records use `(x, y)` and others `(x, z)` — even the y and z components of the same face can differ — but all give identical values on the face. The 3-point field is linear over the face, so the `a·b` coefficient of its refit is `0` (up to round-off, e.g. `-5.6e-17`). To reproduce `.isl` by hand, evaluate steps 1–2 at the face nodes and solve the small interpolation system of step 3; don't expect to match the coefficients term-for-term, only the values they produce.
+
+A fifth type, `VAR_LOAD` (header, `nRefNodes` reference node ids, then `nRefNodes` lines of 3-component vectors, then faces), exists in the writer but no populated example is available.
+
+**`.isl` — surface loads, compiled per face.** Count-terminated (header "number of surface loads (*.isl)"). `UNI_LOAD`, `PRES_LOAD` and `VAR_LOAD` records are additionally written here, expanded to one record per loaded face with the traction resolved into global components; `GRAD_LOAD` and `HPRES_LOAD` are **not** — they exist only in `.gsl`.
+
+```
+<idx> <eleId> <faceId> <nDim> <LF> <projected> <PDelta>
+<name>
+<active> <c0> <c1> <c2> <c3> <c4> <c5> <c6>     <- x component
+<active> <c0> ... <c6>                           <- y component
+<active> <c0> ... <c6>                           <- z component
+```
+
+Each component line gives the traction component as a polynomial in global coordinates, `c0 + c1·x + c2·y + c3·z + c4·xy + c5·xz + c6·yz`; `<active>` is `1` if any coefficient is non-zero, else `0`. `<nDim>` is the element's dimension (`3` for `B8`). `<projected>` is written as `4` (not `1`) when the load is projected, else `0`. For a 2D edge load there are 2 component lines of 3 coefficients each.
+
+Example (the first face of the `UNI_LOAD` above — traction `(-1,-2,-3)`, constant):
+```
+1 11 5 3 1 0 0
+uniform surface load
+ 1 -1.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00
+ 1 -2.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00
+ 1 -3.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00 0.000000000000e+00
+```
+
+**`.iwh` — surface load defined by pressure head.** Count-terminated (header "number of Surface load defined by Pressure head"). Each record is followed by a blank line:
+```
+<idx> SLHEAD_BC <waterHeight> <dirFactor> <LF> <gamma> <nFaces> <nFacesSD>
+<faceId> <eleId>                  <- nFaces + nFacesSD lines; note: face FIRST, element second
+...
+                                  <- blank line
+```
+`<gamma>` is the fluid unit weight (default `10`), `<dirFactor>` defaults to `-1`. **The face lines are reversed relative to `.gsl`/`.isl`** (`<faceId> <eleId>` here vs. `<eleId> <faceId>` there).
+
+Example:
+```
+.iwh
+1 SLHEAD_BC 1.000000000000e+01 -1 1 1.000000000000e+01 6 0
+5 7
+5 8
+5 17
+5 18
+5 27
+5 28
+
+```
+
+A second type, `FSHEAD_BC`, uses a longer header — `<idx> FSHEAD_BC <waterHeight> <dirFactor> <LF> <EF> <ULF> <defFlag> <gamma> <nFaces> <nFacesSD> <nNodes>` — followed by the face lines and then, if `<defFlag>` has bit `1` set (defines a pressure BC as well as a load), `<nNodes>` node ids 12 per line. Bit `2` of `<defFlag>` means it defines a surface load. No populated example is available.
 
 ### 9.4 Loads on elements (`.ple`)
 
@@ -1926,6 +2089,8 @@ One `NodalIniVelAcc` record per node:
 <label>
 ```
 
+`<objType>` is `8` (on a node) or `18` (element-attached point variant) — see the nodal-object type codes in §9.1.
+
 Per DOF, two lines: `<lock?> <val?> <ef?> <lf?>` — same `[lock, value, EF, LF]` shape as `.inb`'s fixity blocks (§8.1), minus the `ULF` field. **Despite the class/marker name ("Initial Velocity/Acceleration"), the two per-DOF lines are initial *displacement* (`U`) then initial *velocity* (`V`)** — confirmed via the GUI dialog binding `valU`→`m_Dep` ("Dép", French for displacement) and `valV`→`m_Vel` (velocity); there is no separate acceleration field. Typically `0`/empty; no populated example is available to confirm field values in practice — relevant only for dynamic/seismic analyses that start from a non-zero initial displacement or velocity state.
 
 ---
@@ -2095,9 +2260,9 @@ The same 91 markers, in the same order, appear in every v26 file (only their con
 | 20 | `.izg` | Initial stress conditions | §11.1 |
 | 21 | `.ieg` | Initial strain conditions | §11.3 |
 | 22 | `.iph` | Pressure head loads (BC) | §8.4 |
-| 23 | `.iwh` | Surface load via pressure head | §8.4 |
-| 24 | `.isg` | Load-related (surface load, unconfirmed shape) | §8.4 note |
-| 25 | `.isl` | Surface loads (content not shown) | §8.4 note, §9 |
+| 23 | `.iwh` | Surface load via pressure head (`SLHEAD_BC`/`FSHEAD_BC`) | §9.3 |
+| 24 | `.isg` | Unknown (no header label, no example) | §8.4 note |
+| 25 | `.isl` | Surface loads, compiled per face | §9.3 |
 | 26 | `.iwf` | Water flux (BC) | §8.4 |
 | 27 | `.iab` | Heat boundary conditions | §8.4 |
 | 28 | `.imb` | Humidity boundary conditions | §8.4 |
@@ -2111,7 +2276,7 @@ The same 91 markers, in the same order, appear in every v26 file (only their con
 | 36 | `.guf` | Humidity flux, gradient/pattern form (↔ `.iuf`) | §8.4 |
 | 37 | `.gab` | Heat BC, gradient/pattern form (↔ `.iab`) | §8.4 |
 | 38 | `.gmb` | Humidity BC, gradient/pattern form (↔ `.imb`) | §8.4 |
-| 39 | `.gsl` | Surface loads (UNI_LOAD, GRAD_LOAD) | §9.3 |
+| 39 | `.gsl` | Surface loads (UNI_LOAD, GRAD_LOAD, PRES_LOAD, HPRES_LOAD) | §9.3 |
 | 40 | `.gwb` | Water BC, gradient/pattern form (↔ `.iwb`) | §8.4 |
 | 41 | `.gwf` | Water flux, gradient/pattern form (↔ `.iwf`) | §8.4 |
 | 42 | `.idg` | No writer found anywhere in source — see §2.2's stub-file note | §2.2 |
@@ -2185,7 +2350,9 @@ The same 91 markers, in the same order, appear in every v26 file (only their con
 | `NAIL` | Nail axis element | `.nil` |
 | `ANCH_HEAD` | Anchor axis element | `.anh` |
 | `GEOMLINE` / `GEOMARC` / `GEOMPLINE` | Geometric line / arc / polyline | `.gob` |
-| `UNI_LOAD` / `GRAD_LOAD` | Uniform / gradient surface load | `.gsl` |
+| `UNI_LOAD` / `GRAD_LOAD` | Uniform / linearly-varying (fixed-axis) surface load | `.gsl` |
+| `PRES_LOAD` / `HPRES_LOAD` | Normal pressure from 3–4 point values / linearly-varying (hydrostatic) normal pressure | `.gsl` |
+| `SLHEAD_BC` / `FSHEAD_BC` | Surface load defined by pressure head | `.iwh` |
 | `POINT_LOAD` / `LINE_LOAD` / `SURF_LOAD` | Loads on elements | `.ple` |
 
 ### 15.3 Material sub-tags
