@@ -370,7 +370,7 @@ The following keywords, one per line with value(s) immediately after:
 | Keyword | Purpose |
 |---|---|
 | `RAM_MAXIMUM` | Solver memory limit |
-| `SOLVER_TYP` | Solver type selector |
+| `SOLVER_TYP` | Linear equation solver: `1` = direct skyline, `3` = direct sparse (confirmed from the solver log's "Linear solver : Direct (…)" line) |
 | `SOLVER_OOC` | Out-of-core solver flag |
 | `PRINTSTR` | Print structural results flag |
 | `PRINTDISP` | Print displacements flag |
@@ -391,7 +391,7 @@ The following keywords, one per line with value(s) immediately after:
 | `VERSION_TYPE` | Format/version-type flag |
 | `PRJ_COMPANY`, `PRJ_AUTHOR`, `PRJ_TITLE`, `PRJ_DESCRIPTION` | Free-text project metadata (may be blank) |
 | `UPD_COORD_CONSTRUCTION_LARGE_DEF` | Update-coordinates-on-construction-stage flag (large deformations) |
-| `PARALLEL_SETTINGS` | Parallel-solver settings (thread count, etc.) |
+| `PARALLEL_SETTINGS` | Parallel-solver settings, `<threads> 20 <?>`: first field = number of threads (seen 1–32); second always `20`; third varies by file (e.g. `0.0625`, `0.03125`) and is not decoded — leave it as written |
 | `ARC_LENGTH` | Arc-length method settings/flags |
 | `AUGMENTED_LAGRANGIAN` | Augmented Lagrangian contact-solver settings |
 | `SEISMIC_DATA <n>` | Seismic-analysis data block — drives a compliant/absorbing (`.ivd` `VS_L2`) boundary; see §13.4 for a populated example and the confirmed (behaviorally, not field-by-field) mechanism |
