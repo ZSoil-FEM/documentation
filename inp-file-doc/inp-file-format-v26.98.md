@@ -8,6 +8,7 @@
 
 - [0. Summary of differences](#0-summary-of-differences)
 - [0.1 Writing v26.98 files with the ZSoilPy preprocessor binding](#01-writing-v2698-files-with-the-zsoilpy-preprocessor-binding)
+- [0.2 Reading an existing `.inp` with ZSoilPy](#02-reading-an-existing-inp-with-zsoilpy)
 - [1. Version line](#1-version-line-overrides-base-31) (overrides base §3.1)
 - [2. Driver records](#2-driver-records-overrides-base-35) (overrides base §3.5)
 - [3. `.iph` fluid heads](#3-iph-fluid-heads-overrides-base-84) (overrides base §8.4)
@@ -43,6 +44,48 @@ ZSoil 2027 ships a Python binding to its preprocessor data model, `ZSoilPy.pyd` 
 - **HS-small materials:** not creatable either. Create the material as `MOHR_COULOMB` (density, flow and K0 are written normally), then rewrite the type line to `HS-small strain stiffness`, set the 10th `BUTTONS=` flag to `1`, and replace the `ELAS->` group (MC: 4 lines; HSS: the 16-field line + one line of 8 zeros) and the `NONL->` group (MC: 3 lines; HSS: 6 lines, base §4.3). With the automatic H, M flag on (`NONL->` line 4, field 7 = `1`), the `.dat` compiler evaluates the cap parameters even when line 2 has `0 0` for `H M`: read them back from the compiled `PROP … HARD_SOIL` `NONL` group (3rd data line, fields 4–5) if the GUI should display them.
 - **Material replacement:** `StdParameters(initial_material, first_repl_material, second_repl_material, existence_function, unloading_function)`. The element record then reads `… <mat> <repl1> <repl2> <EF> …`, and the existence function needs one interval per material, e.g. `[[0, 1.5], [1.5, 1e36]]`: initial material on the first interval, first replacement from 1.5 on. Compiles and solves headlessly.
 - **Pressure head on edges** (prepro "pressure head", `.iwh` `FSHEAD_BC`): `model.press_heads.create_solid_press_head(edges, water_height, 10.0, -1, lf, ef, ulf, pressure_bc_enabled, surface_load_enabled)`. `ElemPart` has no parent-element reference, so take edges from the elements (`element.get_edges()`) or `model.edges_in_box()` (returns the shared edge once per adjacent element).
+
+### 0.2 Reading an existing `.inp` with ZSoilPy
+
+Checked on 2026-11-26 with a small 3-D continuum model: the same file saved by v26.06 and by v26.98 loaded identically, so reading does not depend on the file's version line.
+
+- **Use `ZSgeom.import_inp(path)`.** `load_from_file(path)` and `read_inp(path, flag)` left the model empty (no nodes, no elements).
+- **Set the analysis type before constructing `ZSgeom`.** `import_inp` does not change the model's dimension: if the default `PLANE_STRAIN` is active, a 3-D file loads into a 2-D model (`get_ndm()` = 2) and element access later crashes. Read header line 2 (`<2|3> # dimension 2 or 3`) first, and for `3` set `zs.data.job_type.analysis_type = zs.AnalysisType.DIMENSIONAL_3` before `ZSgeom()`.
+- **Keep every list returned by `elements()` alive.** The Python list returned by a manager's `elements()` (for `nodes`, `continuum3d`, `continuum2d`, …) owns its element wrappers. When the list is garbage-collected, the underlying model objects are destroyed, and the next access to that manager or another one fails with `RuntimeError: Access violation - no RTTI data!` or a hard crash (exit code `0xC0000005`). This includes a list that was only used inline, e.g. `len(mgr.elements())`. Call `elements()` once per manager and keep a reference for the rest of the script (e.g. append each list to a module-level list).
+- **Don't call `elements()` on an empty manager**; check `len(mgr)` first. `len()` on a manager is safe at any time.
+- **Interpreter shutdown can crash** after a model was read (access violation during teardown, after all output). Flush output and end the script with `os._exit(0)` if a clean exit code matters, e.g. in batch use.
+- **Element parameters:** on an imported element, `get_parameters()` returns a list `[material, 1st replacement material, 2nd replacement material, existence function, unloading function]`, not a `StdParameters` object.
+- **Materials are not loaded into `zs.data.materials`** by `import_inp` (`size()` stays `0`, although `ZSgeom.count_defined_materials()` reports them). Read material data from the file's `MATERIAL` blocks instead (base reference §4).
+- **Node coordinates:** `[list(n.coordinates) for n in nodes]` with `nodes = model.nodes.elements()` (kept alive as above). `NodesManager` is not subscriptable.
+
+Minimal reader:
+
+```python
+import os, sys
+import ZSoilPy as zs                      # import set-up as in 0.1
+
+def read_model(path):
+    with open(path, encoding="latin-1") as f:
+        ndm = int(f.read().split("\n")[1].split()[0])
+    zs.init_prep()
+    zs.data.initialize_protection()
+    if ndm == 3:
+        zs.data.job_type.analysis_type = zs.AnalysisType.DIMENSIONAL_3
+    model = zs.ZSgeom()
+    model.initialise()
+    model.import_inp(path)
+    return model
+
+KEEP = []                                 # element lists must outlive every later access
+model = read_model(sys.argv[1])
+for name in ("nodes", "continuum3d", "continuum2d", "beams", "shells", "trusses"):
+    mgr = getattr(model, name)
+    if len(mgr):
+        KEEP.append(mgr.elements())
+        print(name, len(KEEP[-1]))
+sys.stdout.flush()
+os._exit(0)                               # avoid the teardown crash
+```
 
 ## 1. Version line (overrides base §3.1)
 
