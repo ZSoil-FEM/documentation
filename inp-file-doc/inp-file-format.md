@@ -3,6 +3,8 @@
 This document describes the structure and syntax of the ZSoil `.inp` input file, as used by the current (v26) self-describing file format. It is written for engineers who need to read or hand-edit `.inp` files.
 
 > **Scope note:** this reference covers the current v26 format only (files beginning with a `@<vendor>_version: 26 ...` header line and using `#`-commented header count lines). Older ZSoil file versions use a different, fixed-column header and are out of scope here.
+>
+> **ZSoil 2027 (program versions v26.9x):** files written by v26.9x differ in several record layouts (drivers, `.iph` fluid heads, version line). See the fork **`inp-file-format-v26.98.md`**, §0, before writing or editing such a file.
 
 ## Table of Contents
 
